@@ -1,0 +1,12 @@
+{
+  "name": "order-system-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Commands for the local Docker Compose development stack",
+  "scripts": {
+    "dev": "node ../scripts/dev-backend.cjs",
+    "docker": "docker compose --project-directory .. up --build",
+    "status": "docker compose --project-directory .. ps",
+    "stop": "docker compose --project-directory .. down"
+  }
+}

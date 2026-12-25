@@ -1,0 +1,102 @@
+x-data-env: &data-env
+  MONGODB_URI: mongodb://mongo:27017/order-management
+  REDIS_URL: redis://redis:6379
+services:
+  api-gateway:
+    build: ./backend/api-gateway
+    environment:
+      <<: *data-env
+      PORT: "4000"
+      CLIENT_ORIGIN: http://localhost:3001
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ORDER_SERVICE_URL: http://order-service:3001
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      order-service: { condition: service_healthy }
+      notification-service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: on-failure
+  order-service:
+    build: ./backend/order-service
+    environment:
+      <<: *data-env
+      PORT: "3001"
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: on-failure
+  notification-service:
+    build: ./backend/notification-service
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/order-management
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://app:app@rabbitmq:5672
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-Order Demo <orders@example.test>}
+      PORT: "3002"
+    depends_on:
+      mongo: { condition: service_healthy }
+      mailpit: { condition: service_started }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: on-failure
+  frontend:
+    build: ./frontend
+    environment: { REACT_APP_API_URL: "http://localhost:4000", PORT: "3001", HOST: "0.0.0.0" }
+    ports: ["127.0.0.1:3001:3001"]
+    depends_on:
+      api-gateway: { condition: service_healthy }
+  mongo:
+    image: mongo:7
+    volumes: ["mongo_data:/data/db"]
+    healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"], interval: 5s, retries: 20 }
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes: ["mail_data:/data"]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis_data:/data"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 20 }
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment: { RABBITMQ_DEFAULT_USER: app, RABBITMQ_DEFAULT_PASS: app }
+    ports: ["127.0.0.1:15673:15672"]
+    volumes: ["rabbit_data:/var/lib/rabbitmq"]
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, retries: 25 }
+volumes:
+  mail_data:
+  mongo_data:
+  redis_data:
+  rabbit_data:
